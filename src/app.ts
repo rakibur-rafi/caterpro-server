@@ -6,12 +6,14 @@ import { env } from "./config/env.js"
 import { errorHandler } from "./middleware/error-handler.middleware.js"
 import { notFoundHandler } from "./middleware/not-found.middleware.js"
 import { apiRoutes } from "./routes/index.js"
+import { requestId } from "./middleware/request-id.middleware.js"
 
 export const app = express()
 
 app.disable("x-powered-by")
 app.use(helmet())
 app.use(cors({ origin: env.clientOrigin }))
+app.use(requestId)
 app.use(express.json({ limit: "1mb" }))
 
 app.use("/api/v1", apiRoutes)
