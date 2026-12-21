@@ -13,6 +13,12 @@ export async function connectMongo() {
     await packageCollection.updateMany({ status: "draft" }, { $set: { status: "unpublished" } })
     await packageCollection.updateMany({ status: "deactivated", deletedAt: { $exists: false } }, { $set: { status: "unpublished", deletedAt: new Date() } })
     await packageCollection.updateMany({ businessId: { $exists: true } }, { $unset: { businessId: "" } })
+    const oldPackagePrices = packageCollection.find({ pricePerPersonMinor: { $exists: true } }, { projection: { _id: 1, pricePerPersonMinor: 1 } })
+    for await (const oldPackage of oldPackagePrices) {
+      if (typeof oldPackage.pricePerPersonMinor === "number") {
+        await packageCollection.updateOne({ _id: oldPackage._id }, { $set: { pricePerPerson: oldPackage.pricePerPersonMinor / 100 }, $unset: { pricePerPersonMinor: "" } })
+      }
+    }
     const softDeleted = await packageCollection.find({ deletedAt: { $exists: true } }, { projection: { _id: 1 } }).toArray()
     if (softDeleted.length) {
       const packageIds = softDeleted.map((row) => row._id)

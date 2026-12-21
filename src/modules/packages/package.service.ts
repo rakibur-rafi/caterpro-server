@@ -25,8 +25,8 @@ function parse(input: PackageInput, partial: boolean) {
   const description = text(input.description, "description", 3000, !partial)
   let categoryId: ObjectId | undefined
   if (input.categoryId !== undefined || !partial) { if (typeof input.categoryId !== "string" || !ObjectId.isValid(input.categoryId)) throw new ApiError(422, "VALIDATION_ERROR", "Choose a valid category."); categoryId = new ObjectId(input.categoryId) }
-  let pricePerPersonMinor: number | undefined
-  if (input.pricePerPerson !== undefined || !partial) { const n = Number(input.pricePerPerson); if (!Number.isFinite(n) || n <= 0 || n > 10000000 || Math.round(n * 100) !== n * 100) throw new ApiError(422, "VALIDATION_ERROR", "Price must be a positive BDT amount with up to two decimals."); pricePerPersonMinor = Math.round(n * 100) }
+  let pricePerPerson: number | undefined
+  if (input.pricePerPerson !== undefined || !partial) { const n = Number(input.pricePerPerson); if (!Number.isFinite(n) || n <= 0 || n > 10000000 || Math.round(n * 100) !== n * 100) throw new ApiError(422, "VALIDATION_ERROR", "Price must be a positive BDT amount with up to two decimals."); pricePerPerson = n }
   let minimumGuests: number | undefined
   if (input.minimumGuests !== undefined || !partial) { const n = Number(input.minimumGuests); if (!Number.isInteger(n) || n < 1 || n > 100000) throw new ApiError(422, "VALIDATION_ERROR", "Minimum guest count must be a positive whole number."); minimumGuests = n }
   let menuItems: MenuItem[] | undefined
@@ -43,7 +43,7 @@ function parse(input: PackageInput, partial: boolean) {
     })
   }
   const image = imageUrl(input.imageUrl, "imageUrl")
-  return Object.fromEntries(Object.entries({ name, description, categoryId, ...(image !== undefined ? { images: [image] } : input.imageUrl === undefined && !partial ? { images: [] } : {}), pricePerPersonMinor, minimumGuests, menuItems, additionalInfo: text(input.additionalInfo, "additionalInfo", 2000) }).filter(([, value]) => value !== undefined))
+  return Object.fromEntries(Object.entries({ name, description, categoryId, ...(input.imageUrl !== undefined || !partial ? { images: image ? [image] : [] } : {}), pricePerPerson, minimumGuests, menuItems, additionalInfo: text(input.additionalInfo, "additionalInfo", 2000) }).filter(([, value]) => value !== undefined))
 }
 function managerOwnerId(managerUserId: string) {
   return ObjectId.isValid(managerUserId) ? new ObjectId(managerUserId) : managerUserId
@@ -77,16 +77,20 @@ export async function deleteManagerPackage(managerId: string, id: string) {
   if (!ObjectId.isValid(id)) throw new ApiError(422, "VALIDATION_ERROR", "Package ID is invalid.")
   const owner = managerOwnerId(managerId)
   const packageId = new ObjectId(id)
-  const exists = await packages().findOne({ _id: packageId, managerUserId: owner }, { projection: { _id: 1 } })
+  return removePackage(packageId, { managerUserId: owner })
+}
+async function removePackage(packageId: ObjectId, filter: Record<string, unknown>) {
+  const query = { _id: packageId, ...filter }
+  const exists = await packages().findOne(query, { projection: { _id: 1 } })
   if (!exists) throw new ApiError(404, "NOT_FOUND", "Package not found.")
   // Stop new booking eligibility before unlinking references. Booking snapshots remain untouched.
-  await packages().updateOne({ _id: packageId, managerUserId: owner }, { $set: { status: "unpublished", updatedAt: new Date() } })
+  await packages().updateOne(query, { $set: { status: "unpublished", updatedAt: new Date() } })
   if (await getDb().listCollections({ name: "bookings" }, { nameOnly: true }).hasNext()) {
     await getDb().collection("bookings").updateMany({ packageId }, { $unset: { packageId: "" } })
   }
-  const result = await packages().deleteOne({ _id: packageId, managerUserId: owner })
+  const result = await packages().deleteOne(query)
   if (!result.deletedCount) throw new ApiError(409, "CONFLICT", "The package changed while it was being deleted. Retry the action.")
-  return { id, deleted: true }
+  return { id: packageId.toHexString(), deleted: true as const }
 }
 
 export async function listAdminPackages(page: number, limit: number, status?: string) {
@@ -97,10 +101,28 @@ export async function listAdminPackages(page: number, limit: number, status?: st
   return { rows, meta: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) } }
 }
 
-export async function setAdminPackageStatus(id: string, status: unknown) {
+export async function getAdminPackage(id: string) {
   if (!ObjectId.isValid(id)) throw new ApiError(422, "VALIDATION_ERROR", "Package ID is invalid.")
-  if (typeof status !== "string" || !statuses.has(status as PackageStatus)) throw new ApiError(422, "VALIDATION_ERROR", "Status must be published or unpublished.")
-  const result = await packages().findOneAndUpdate({ _id: new ObjectId(id), deletedAt: { $exists: false } }, { $set: { status: status as PackageStatus, updatedAt: new Date() } }, { returnDocument: "after" })
+  const row = await packages().findOne({ _id: new ObjectId(id), deletedAt: { $exists: false } })
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Package not found.")
+  return row
+}
+
+export async function updateAdminPackage(id: string, input: PackageInput) {
+  if (!ObjectId.isValid(id)) throw new ApiError(422, "VALIDATION_ERROR", "Package ID is invalid.")
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new ApiError(422, "VALIDATION_ERROR", "Provide package fields as a JSON object.")
+  const { status, ...packageInput } = input
+  const values = parse(packageInput, true) as Partial<CateringPackage>
+  if (status !== undefined && (typeof status !== "string" || !statuses.has(status as PackageStatus))) throw new ApiError(422, "VALIDATION_ERROR", "Status must be published or unpublished.")
+  if (!Object.keys(values).length && status === undefined) throw new ApiError(422, "VALIDATION_ERROR", "Provide fields to update.")
+  await validateCategory(values.categoryId)
+  const updates = { ...values, ...(status !== undefined ? { status: status as PackageStatus } : {}), updatedAt: new Date() }
+  const result = await packages().findOneAndUpdate({ _id: new ObjectId(id), deletedAt: { $exists: false } }, { $set: updates }, { returnDocument: "after" })
   if (!result) throw new ApiError(404, "NOT_FOUND", "Package not found.")
   return result
+}
+
+export async function deleteAdminPackage(id: string) {
+  if (!ObjectId.isValid(id)) throw new ApiError(422, "VALIDATION_ERROR", "Package ID is invalid.")
+  return removePackage(new ObjectId(id), { deletedAt: { $exists: false } })
 }
