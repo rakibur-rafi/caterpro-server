@@ -1,9 +1,11 @@
 import { Router } from "express"
 import { verifyAdmin, verifyManager } from "../../middleware/verify-role.middleware.js"
 import { verifyToken } from "../../middleware/verify-token.middleware.js"
-import { createPackage, deleteAdminPackageRecord, deletePackage, getAdminPackageRecord, getPackage, listAdminPackageRecords, listPackages, patchAdminPackage, updatePackage } from "./package.controller.js"
+import { createPackage, deleteAdminPackageRecord, deletePackage, getAdminPackageRecord, getPackage, getPublicPackageRecord, listAdminPackageRecords, listPackages, listPublicPackageRecords, patchAdminPackage, updatePackage } from "./package.controller.js"
 
 export const packageRoutes = Router()
+packageRoutes.get("/packages", listPublicPackageRecords)
+packageRoutes.get("/packages/:id", getPublicPackageRecord)
 packageRoutes.use("/manager/packages", verifyToken, verifyManager)
 packageRoutes.get("/manager/packages", listPackages)
 packageRoutes.post("/manager/packages", createPackage)

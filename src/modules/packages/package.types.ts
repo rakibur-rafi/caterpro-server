@@ -9,10 +9,10 @@ export type CateringPackage = {
 }
 export type PackageInput = Record<string, unknown>
 
-export function serializePackage(value: CateringPackage) {
+export function serializePackage(value: CateringPackage, categoryName = "Unavailable category") {
   return {
     id: value._id.toHexString(), name: value.name,
-    description: value.description, categoryId: value.categoryId.toHexString(), images: value.images,
+    description: value.description, categoryName, images: value.images,
     pricePerPerson: value.pricePerPerson, currency: value.currency, minimumGuests: value.minimumGuests,
     menuItems: value.menuItems.map(item => ({ id: item._id.toHexString(), name: item.name,
       ...(item.description ? { description: item.description } : {}), foodCategory: item.foodCategory,

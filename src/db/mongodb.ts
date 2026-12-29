@@ -8,6 +8,13 @@ export async function connectMongo() {
   await client.connect()
   database = client.db(env.mongoDbName)
   await database.collection("categories").createIndex({ slug: 1 }, { unique: true })
+  await database.collection("bookings").createIndex({ customerUserId: 1, createdAt: -1 })
+  await database.collection("bookings").createIndex({ managerUserId: 1, status: 1, "event.date": 1 })
+  await database.collection("payments").createIndex({ checkoutSessionId: 1 }, { unique: true, sparse: true })
+  await database.collection("payments").createIndex({ bookingId: 1 }, { unique: true, partialFilterExpression: { status: "Pending" } })
+  await database.collection("payments").createIndex({ customerUserId: 1, createdAt: -1 })
+  await database.collection("payments").createIndex({ managerUserId: 1, createdAt: -1 })
+  await database.collection("webhookEvents").createIndex({ provider: 1, eventId: 1 }, { unique: true })
   if (await database.listCollections({ name: "packages" }, { nameOnly: true }).hasNext()) {
     const packageCollection = database.collection("packages")
     await packageCollection.updateMany({ status: "draft" }, { $set: { status: "unpublished" } })
