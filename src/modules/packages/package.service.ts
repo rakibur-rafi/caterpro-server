@@ -112,10 +112,15 @@ async function removePackage(packageId: ObjectId, filter: Record<string, unknown
   return { id: packageId.toHexString(), deleted: true as const }
 }
 
-export async function listAdminPackages(page: number, limit: number, status?: string, managerId?: string) {
+export async function listAdminPackages(page: number, limit: number, status?: string, managerId?: string, search = "") {
   const filter: Record<string, unknown> = { deletedAt: { $exists: false } }
   if (status) { if (!statuses.has(status as PackageStatus)) throw new ApiError(422, "VALIDATION_ERROR", "Package status is invalid."); filter.status = status }
   if (managerId) { if (!ObjectId.isValid(managerId)) throw new ApiError(422, "VALIDATION_ERROR", "Manager ID is invalid."); filter.managerUserId = new ObjectId(managerId) }
+  if (search) {
+    if (search.length > 120) throw new ApiError(422, "VALIDATION_ERROR", "Package search is invalid.")
+    const term = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    filter.$or = [{ name: { $regex: term, $options: "i" } }, { description: { $regex: term, $options: "i" } }]
+  }
   const totalItems = await packages().countDocuments(filter)
   const rows = await packages().find(filter).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).toArray()
   return { rows, meta: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) } }

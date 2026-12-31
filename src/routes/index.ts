@@ -10,6 +10,8 @@ import { adminBookingRoutes } from "../modules/admin-bookings/admin-booking.rout
 import { adminPaymentRoutes } from "../modules/admin-payments/admin-payment.routes.js"
 import { adminDashboardRoutes } from "../modules/admin-dashboard/admin-dashboard.routes.js"
 import { profileRoutes } from "../modules/profile/profile.routes.js"
+import { managerDashboardRoutes } from "../modules/manager-dashboard/manager-dashboard.routes.js"
+import { managerPaymentRoutes } from "../modules/manager-payments/manager-payment.routes.js"
 
 export const apiRoutes = Router()
 
@@ -24,3 +26,5 @@ apiRoutes.use(adminBookingRoutes)
 apiRoutes.use(adminPaymentRoutes)
 apiRoutes.use(adminDashboardRoutes)
 apiRoutes.use(profileRoutes)
+apiRoutes.use(managerDashboardRoutes)
+apiRoutes.use(managerPaymentRoutes)
