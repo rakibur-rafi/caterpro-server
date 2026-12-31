@@ -20,7 +20,7 @@ export const getAdminCustomer: RequestHandler = async (request, response) => {
 }
 
 export const updateAdminCustomerRole: RequestHandler = async (request, response) => {
-  if (!request.authUser) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
-  const user = await promoteCustomer(userId(request.params.id), request.authUser.id, request.body as UserRoleInput)
+  if (!response.locals.authUser) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
+  const user = await promoteCustomer(userId(request.params.id), response.locals.authUser.id, request.body as UserRoleInput)
   response.json({ data: serializeAdminUser(user) })
 }

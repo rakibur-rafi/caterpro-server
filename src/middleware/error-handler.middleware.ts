@@ -5,16 +5,16 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, _nex
   if (error instanceof ApiError) {
     response.status(error.status).json({
       error: { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) },
-      requestId: request.requestId,
+      requestId: response.locals.requestId,
     })
     return
   }
-  console.error("Unhandled API error", { requestId: request.requestId, error })
+  console.error("Unhandled API error", { requestId: response.locals.requestId, error })
   response.status(500).json({
     error: {
       code: "INTERNAL_ERROR",
       message: "An unexpected server error occurred.",
     },
-    requestId: request.requestId,
+    requestId: response.locals.requestId,
   })
 }

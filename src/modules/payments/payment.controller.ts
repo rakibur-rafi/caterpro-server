@@ -4,21 +4,21 @@ import { createCheckout, listPayments, processStripeWebhook, refreshBookingPayme
 import { serializePayment } from "./payment.types.js"
 
 export const createCheckoutSession: RequestHandler = async (request, response) => {
-  const user = request.authUser
+  const user = response.locals.authUser
   if (!user || user.role !== "customer") throw new ApiError(user ? 403 : 401, user ? "FORBIDDEN" : "UNAUTHENTICATED", "Sign in as a customer to continue.")
   if (typeof request.params.id !== "string") throw new ApiError(404, "NOT_FOUND", "Booking not found.")
   response.json({ data: await createCheckout(user.id, request.params.id) })
 }
 
 export const listPaymentRecords: RequestHandler = async (request, response) => {
-  const user = request.authUser
+  const user = response.locals.authUser
   if (!user || (user.role !== "customer" && user.role !== "manager")) throw new ApiError(user ? 403 : 401, user ? "FORBIDDEN" : "UNAUTHENTICATED", "Sign in to view payment history.")
   const rows = await listPayments(user.id, user.role)
   response.json({ data: rows.map(serializePayment) })
 }
 
 export const refreshBookingPaymentStatus: RequestHandler = async (request, response) => {
-  const user = request.authUser
+  const user = response.locals.authUser
   if (!user || user.role !== "customer") throw new ApiError(user ? 403 : 401, user ? "FORBIDDEN" : "UNAUTHENTICATED", "Sign in as a customer to check payment status.")
   if (typeof request.params.id !== "string") throw new ApiError(404, "NOT_FOUND", "Booking not found.")
   response.json({ data: await refreshBookingPayment(user.id, request.params.id) })

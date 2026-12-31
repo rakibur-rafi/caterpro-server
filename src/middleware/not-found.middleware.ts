@@ -6,6 +6,6 @@ export function notFoundHandler(request: Request, response: Response) {
       code: "NOT_FOUND",
       message: `Route ${request.method} ${request.path} was not found.`,
     },
-    requestId: request.requestId,
+    requestId: response.locals.requestId,
   })
 }

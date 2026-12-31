@@ -13,8 +13,8 @@ export const getAdminManager: RequestHandler = async (request, response) => {
 }
 
 export const updateAdminManagerStatus: RequestHandler = async (request, response) => {
-  if (!request.authUser) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
+  if (!response.locals.authUser) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
   if (typeof request.params.id !== "string" || !request.body || typeof request.body !== "object" || Array.isArray(request.body) || Object.keys(request.body).length !== 1 || !Object.hasOwn(request.body, "status")) throw new ApiError(422, "VALIDATION_ERROR", "Provide a manager status.")
-  const manager = await setManagerStatus(request.params.id, request.authUser.id, request.body.status)
+  const manager = await setManagerStatus(request.params.id, response.locals.authUser.id, request.body.status)
   response.json({ data: manager })
 }

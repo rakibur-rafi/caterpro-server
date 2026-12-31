@@ -11,7 +11,7 @@ export const getAdminBookingDetails: RequestHandler = async (request, response) 
   response.json({ data: await getAdminBooking(request.params.id) })
 }
 export const cancelBookingAsAdmin: RequestHandler = async (request, response) => {
-  if (!request.authUser) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
+  if (!response.locals.authUser) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
   if (typeof request.params.id !== "string" || !request.body || typeof request.body !== "object" || Array.isArray(request.body) || Object.keys(request.body).length !== 1 || !Object.hasOwn(request.body, "reason")) throw new ApiError(422, "VALIDATION_ERROR", "Provide a cancellation reason.")
-  response.json({ data: await cancelAdminBooking(request.params.id, request.authUser.id, request.body.reason) })
+  response.json({ data: await cancelAdminBooking(request.params.id, response.locals.authUser.id, request.body.reason) })
 }
