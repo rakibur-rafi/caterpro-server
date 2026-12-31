@@ -46,8 +46,8 @@ export async function getAdminDashboard() {
       { $project: { _id: 0, packageId: "$_id.id", packageName: "$_id.name", bookingCount: 1 } },
     ]).toArray(),
     paymentCollection.aggregate([
-      { $match: { status: "Paid", paidAt: { $gte: start } } },
-      { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$paidAt", timezone: "Asia/Dhaka" } }, amountMinor: { $sum: "$bookingAmountBdtMinor" }, transactionCount: { $sum: 1 } } },
+      { $match: { status: "Paid", $expr: { $gte: [{ $ifNull: ["$paidAt", "$createdAt"] }, start] } } },
+      { $group: { _id: { $dateToString: { format: "%Y-%m", date: { $ifNull: ["$paidAt", "$createdAt"] }, timezone: "Asia/Dhaka" } }, amountMinor: { $sum: "$bookingAmountBdtMinor" }, transactionCount: { $sum: 1 } } },
       { $sort: { _id: 1 } },
     ]).toArray(),
     bookingCollection.find({ status: "Completed", paymentStatus: "Pending" }).sort({ "event.date": 1 }).limit(6).toArray(),

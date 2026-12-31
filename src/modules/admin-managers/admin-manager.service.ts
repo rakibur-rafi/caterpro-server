@@ -27,8 +27,11 @@ export async function listManagers(query: Record<string, unknown>) {
   const status = query.status === undefined || query.status === "all" ? undefined : query.status
   if (status !== undefined && status !== "active" && status !== "inactive" && status !== "suspended") throw new ApiError(422, "VALIDATION_ERROR", "Manager status is invalid.")
   const filter: Filter<AccountUser> = { role: "manager" }
-  if (status) filter.status = status
-  if (search) { const term = new RegExp(escaped(search), "i"); filter.$or = [{ name: term }, { email: term }] }
+  const conditions: Filter<AccountUser>[] = []
+  if (status === "active") conditions.push({ $or: [{ status: "active" }, { status: { $exists: false } }] })
+  else if (status) conditions.push({ status })
+  if (search) { const term = new RegExp(escaped(search), "i"); conditions.push({ $or: [{ name: term }, { email: term }] }) }
+  if (conditions.length) filter.$and = conditions
   const db = getDb()
   const [rows, totalItems] = await Promise.all([
     db.collection<AccountUser>("user").aggregate([

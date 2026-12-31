@@ -9,6 +9,7 @@ import { adminManagerRoutes } from "../modules/admin-managers/admin-manager.rout
 import { adminBookingRoutes } from "../modules/admin-bookings/admin-booking.routes.js"
 import { adminPaymentRoutes } from "../modules/admin-payments/admin-payment.routes.js"
 import { adminDashboardRoutes } from "../modules/admin-dashboard/admin-dashboard.routes.js"
+import { profileRoutes } from "../modules/profile/profile.routes.js"
 
 export const apiRoutes = Router()
 
@@ -22,3 +23,4 @@ apiRoutes.use(adminManagerRoutes)
 apiRoutes.use(adminBookingRoutes)
 apiRoutes.use(adminPaymentRoutes)
 apiRoutes.use(adminDashboardRoutes)
+apiRoutes.use(profileRoutes)
