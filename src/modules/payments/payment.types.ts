@@ -10,9 +10,9 @@ export type Payment = {
   checkoutSessionId?: string
   paymentIntentId?: string
   amountMinor: number
-  currency: "USD"
+  currency: "BDT" | "USD"
   bookingAmountBdtMinor: number
-  exchangeRateBdtPerUsd: number
+  exchangeRateBdtPerUsd?: number
   status: PaymentStatus
   createdAt: Date
   updatedAt: Date
@@ -28,7 +28,7 @@ export function serializePayment(payment: Payment) {
     amountMinor: payment.amountMinor,
     currency: payment.currency,
     bookingAmountBdtMinor: payment.bookingAmountBdtMinor,
-    exchangeRateBdtPerUsd: payment.exchangeRateBdtPerUsd,
+    ...(payment.exchangeRateBdtPerUsd !== undefined ? { exchangeRateBdtPerUsd: payment.exchangeRateBdtPerUsd } : {}),
     status: payment.status,
     createdAt: payment.createdAt.toISOString(),
     updatedAt: payment.updatedAt.toISOString(),

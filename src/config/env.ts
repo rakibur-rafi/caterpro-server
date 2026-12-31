@@ -1,10 +1,8 @@
 const port = Number.parseInt(process.env.PORT ?? "5000", 10)
-const bdtPerUsd = Number(process.env.BDT_PER_USD ?? "124.78")
 
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   throw new Error("PORT must be a valid TCP port number.")
 }
-if (!Number.isFinite(bdtPerUsd) || bdtPerUsd <= 0) throw new Error("BDT_PER_USD must be a positive exchange rate.")
 
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
@@ -17,5 +15,4 @@ export const env = {
   authAudience: process.env.BETTER_AUTH_AUDIENCE ?? process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
   stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? "",
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",
-  bdtPerUsd,
 } as const

@@ -22,6 +22,7 @@ export type AccountUser = {
   createdAt?: Date | string
   updatedAt?: Date | string
   roleHistory?: RoleChange[]
+  statusHistory?: Array<{ fromStatus: UserStatus; toStatus: Exclude<UserStatus, "suspended">; actorId: ObjectId | string; changedAt: Date }>
 }
 
 export type UserRoleInput = { role?: unknown }

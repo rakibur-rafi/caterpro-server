@@ -5,6 +5,10 @@ import { adminUserRoutes } from "../modules/admin-users/admin-user.routes.js"
 import { packageRoutes } from "../modules/packages/package.routes.js"
 import { bookingRoutes } from "../modules/bookings/booking.routes.js"
 import { paymentRoutes } from "../modules/payments/payment.routes.js"
+import { adminManagerRoutes } from "../modules/admin-managers/admin-manager.routes.js"
+import { adminBookingRoutes } from "../modules/admin-bookings/admin-booking.routes.js"
+import { adminPaymentRoutes } from "../modules/admin-payments/admin-payment.routes.js"
+import { adminDashboardRoutes } from "../modules/admin-dashboard/admin-dashboard.routes.js"
 
 export const apiRoutes = Router()
 
@@ -14,3 +18,7 @@ apiRoutes.use(adminUserRoutes)
 apiRoutes.use(packageRoutes)
 apiRoutes.use(bookingRoutes)
 apiRoutes.use(paymentRoutes)
+apiRoutes.use(adminManagerRoutes)
+apiRoutes.use(adminBookingRoutes)
+apiRoutes.use(adminPaymentRoutes)
+apiRoutes.use(adminDashboardRoutes)
