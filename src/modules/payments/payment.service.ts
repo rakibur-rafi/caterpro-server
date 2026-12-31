@@ -31,6 +31,10 @@ export async function createCheckout(customerId: string, bookingId: string) {
   if (existing?.checkoutSessionId) {
     const session = await client.checkout.sessions.retrieve(existing.checkoutSessionId)
     if (session.status === "open" && session.url) return { checkoutUrl: session.url, sessionId: session.id, checkoutCurrency: "USD" as const, checkoutAmountMinor: existing.amountMinor, bookingAmountBdtMinor: booking.totalAmountMinor, exchangeRateBdtPerUsd: existing.exchangeRateBdtPerUsd }
+    if (session.status === "complete" && session.payment_status === "paid") {
+      await settlePaidCheckoutSession(session)
+      throw new ApiError(409, "PAYMENT_ALREADY_COMPLETE", "This booking has already been paid.")
+    }
     if (session.status === "complete" && session.payment_status !== "paid") throw new ApiError(409, "PAYMENT_PROCESSING", "Stripe is still confirming this payment. Refresh the booking shortly.")
     if (session.status === "expired") await payments().updateOne({ _id: existing._id, status: "Pending" }, { $set: { status: "Failed", updatedAt: new Date() } })
   }
@@ -58,14 +62,40 @@ export async function createCheckout(customerId: string, bookingId: string) {
     client_reference_id: bookingObjectId.toHexString(),
     line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: amountMinor, product_data: { name: `CaterPro booking: ${String(booking.packageSnapshot.name ?? "Catering package")}`, description: `${booking.event.guestCount} guests · BDT ${booking.totalAmountMinor / 100} at 1 USD = BDT ${bdtPerUsd}` } } }],
     metadata: { bookingId: bookingObjectId.toHexString(), paymentId: paymentId.toHexString(), customerUserId: customerObjectId.toHexString(), bookingAmountBdtMinor: String(booking.totalAmountMinor), exchangeRateBdtPerUsd: String(bdtPerUsd) },
-    success_url: `${env.clientOrigin}/dashboard/customer/bookings/${bookingId}?payment=processing`,
-    cancel_url: `${env.clientOrigin}/dashboard/customer/bookings/${bookingId}?payment=cancelled`,
+    success_url: `${env.clientOrigin}/dashboard/customer/bookings/${bookingId}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${env.clientOrigin}/dashboard/customer/bookings/${bookingId}/payment/cancelled`,
   }, { idempotencyKey: `caterpro-checkout-${paymentId.toHexString()}` })
   if (!session.url) throw new ApiError(502, "PAYMENT_PROVIDER_ERROR", "Stripe did not return a checkout URL.")
   payment.checkoutSessionId = session.id
   try { await payments().insertOne(payment) }
   catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) throw new ApiError(409, "PAYMENT_PROCESSING", "A checkout session is already being prepared for this booking.")
+    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+      // Another request may have won the unique pending-payment insert after
+      // both requests created a Stripe session. Reuse its session so retries
+      // do not strand the customer behind a generic conflict.
+      const winner = await payments().findOne({ bookingId: bookingObjectId, status: "Pending" })
+      if (winner?.checkoutSessionId) {
+        const winningSession = await client.checkout.sessions.retrieve(winner.checkoutSessionId)
+        if (winningSession.status === "open" && winningSession.url) {
+          return {
+            checkoutUrl: winningSession.url,
+            sessionId: winningSession.id,
+            checkoutCurrency: "USD" as const,
+            checkoutAmountMinor: winner.amountMinor,
+            bookingAmountBdtMinor: winner.bookingAmountBdtMinor,
+            exchangeRateBdtPerUsd: winner.exchangeRateBdtPerUsd,
+          }
+        }
+        if (winningSession.status === "complete" && winningSession.payment_status === "paid") {
+          await settlePaidCheckoutSession(winningSession)
+          throw new ApiError(409, "PAYMENT_ALREADY_COMPLETE", "This booking has already been paid.")
+        }
+        if (winningSession.status === "complete") {
+          throw new ApiError(409, "PAYMENT_PROCESSING", "Stripe is still confirming this payment. Refresh the booking shortly.")
+        }
+      }
+      throw new ApiError(409, "PAYMENT_PROCESSING", "A checkout session is already being prepared for this booking. Refresh the booking shortly.")
+    }
     throw error
   }
   return { checkoutUrl: session.url, sessionId: session.id, checkoutCurrency: payment.currency, checkoutAmountMinor: amountMinor, bookingAmountBdtMinor: payment.bookingAmountBdtMinor, exchangeRateBdtPerUsd: payment.exchangeRateBdtPerUsd }
@@ -78,7 +108,40 @@ export async function listPayments(userId: string, role: "customer" | "manager")
   return rows
 }
 
+export async function refreshBookingPayment(customerId: string, bookingId: string) {
+  if (!ObjectId.isValid(bookingId) || !ObjectId.isValid(customerId)) throw new ApiError(404, "NOT_FOUND", "Booking not found.")
+  const bookingObjectId = new ObjectId(bookingId)
+  const booking = await getDb().collection<Booking>("bookings").findOne({ _id: bookingObjectId, customerUserId: new ObjectId(customerId) })
+  if (!booking) throw new ApiError(404, "NOT_FOUND", "Booking not found.")
+  if (booking.paymentStatus !== "Paid") {
+    const payment = await payments().findOne({ bookingId: bookingObjectId, customerUserId: new ObjectId(customerId), status: "Pending", checkoutSessionId: { $exists: true } })
+    if (payment?.checkoutSessionId) {
+      const session = await stripeClient().checkout.sessions.retrieve(payment.checkoutSessionId)
+      if (session.status === "complete" && session.payment_status === "paid") await settlePaidCheckoutSession(session)
+    }
+  }
+  const current = await getDb().collection<Booking>("bookings").findOne({ _id: bookingObjectId, customerUserId: new ObjectId(customerId) }, { projection: { paymentStatus: 1 } })
+  return { paymentStatus: current?.paymentStatus ?? booking.paymentStatus }
+}
+
 type WebhookLedger = { provider: "stripe"; eventId: string; eventType: string; receivedAt: Date; status: "processing" | "processed"; processedAt?: Date }
+
+async function settlePaidCheckoutSession(session: Stripe.Checkout.Session) {
+  const metadata = session.metadata
+  if (session.livemode || !metadata?.bookingId || !metadata.paymentId || !metadata.customerUserId || !metadata.bookingAmountBdtMinor || !metadata.exchangeRateBdtPerUsd) throw new ApiError(400, "INVALID_WEBHOOK", "Stripe session metadata is incomplete or invalid.")
+  if (!ObjectId.isValid(metadata.bookingId) || !ObjectId.isValid(metadata.paymentId) || !ObjectId.isValid(metadata.customerUserId)) throw new ApiError(400, "INVALID_WEBHOOK", "Stripe session metadata is invalid.")
+  const payment = await payments().findOne({ _id: new ObjectId(metadata.paymentId), bookingId: new ObjectId(metadata.bookingId), customerUserId: new ObjectId(metadata.customerUserId), checkoutSessionId: session.id })
+  if (!payment) throw new ApiError(404, "PAYMENT_NOT_FOUND", "The Stripe session does not match a CaterPro payment.")
+  if (session.client_reference_id !== metadata.bookingId || session.payment_status !== "paid" || session.currency !== "usd" || session.amount_total !== payment.amountMinor || Number(metadata.bookingAmountBdtMinor) !== payment.bookingAmountBdtMinor || Number(metadata.exchangeRateBdtPerUsd) !== payment.exchangeRateBdtPerUsd || minorUsdFromBdt(payment.bookingAmountBdtMinor) !== payment.amountMinor) throw new ApiError(400, "PAYMENT_MISMATCH", "Stripe payment identity, currency or amount does not match the booking.")
+  if (session.payment_intent && typeof session.payment_intent !== "string" && session.payment_intent.status === "canceled") throw new ApiError(400, "PAYMENT_MISMATCH", "Stripe has not confirmed a successful payment.")
+  const now = new Date()
+  await payments().updateOne({ _id: payment._id, status: { $ne: "Paid" } }, { $set: { status: "Paid", updatedAt: now, paidAt: now, ...(typeof session.payment_intent === "string" ? { paymentIntentId: session.payment_intent } : {}) } })
+  const bookingResult = await getDb().collection<Booking>("bookings").updateOne({ _id: payment.bookingId, customerUserId: payment.customerUserId, status: "Completed", totalAmountMinor: payment.bookingAmountBdtMinor, paymentStatus: { $ne: "Paid" } }, { $set: { paymentStatus: "Paid", updatedAt: now } })
+  if (!bookingResult.modifiedCount) {
+    const booking = await getDb().collection<Booking>("bookings").findOne({ _id: payment.bookingId, paymentStatus: "Paid" }, { projection: { _id: 1 } })
+    if (!booking) throw new ApiError(409, "PAYMENT_MISMATCH", "The completed booking could not be settled.")
+  }
+}
 
 export async function processStripeWebhook(payload: Buffer, signature: string | undefined) {
   const secret = env.stripeWebhookSecret
@@ -102,24 +165,14 @@ export async function processStripeWebhook(payload: Buffer, signature: string | 
   const session = event.data.object as Stripe.Checkout.Session
   const metadata = session.metadata
   if (session.livemode) throw new ApiError(400, "LIVE_PAYMENT_DISABLED", "Live Stripe payments are not enabled.")
-  if (!metadata?.bookingId || !metadata.paymentId || !metadata.customerUserId || !metadata.bookingAmountBdtMinor || !metadata.exchangeRateBdtPerUsd) throw new ApiError(400, "INVALID_WEBHOOK", "Stripe session metadata is incomplete.")
-  if (!ObjectId.isValid(metadata.bookingId) || !ObjectId.isValid(metadata.paymentId) || !ObjectId.isValid(metadata.customerUserId)) throw new ApiError(400, "INVALID_WEBHOOK", "Stripe session metadata is invalid.")
-  const payment = await payments().findOne({ _id: new ObjectId(metadata.paymentId), bookingId: new ObjectId(metadata.bookingId), customerUserId: new ObjectId(metadata.customerUserId), checkoutSessionId: session.id })
+  if (!metadata?.bookingId || !metadata.paymentId || !metadata.customerUserId || !metadata.bookingAmountBdtMinor || !metadata.exchangeRateBdtPerUsd || !ObjectId.isValid(metadata.paymentId)) throw new ApiError(400, "INVALID_WEBHOOK", "Stripe session metadata is incomplete or invalid.")
+  const payment = await payments().findOne({ _id: new ObjectId(metadata.paymentId), checkoutSessionId: session.id })
   if (!payment) throw new ApiError(404, "PAYMENT_NOT_FOUND", "The Stripe session does not match a CaterPro payment.")
-  if (session.client_reference_id !== metadata.bookingId) throw new ApiError(400, "PAYMENT_MISMATCH", "Stripe booking reference does not match the stored payment.")
-  if (session.currency !== "usd" || session.amount_total !== payment.amountMinor || Number(metadata.bookingAmountBdtMinor) !== payment.bookingAmountBdtMinor || Number(metadata.exchangeRateBdtPerUsd) !== payment.exchangeRateBdtPerUsd || minorUsdFromBdt(payment.bookingAmountBdtMinor) !== payment.amountMinor) throw new ApiError(400, "PAYMENT_MISMATCH", "Stripe payment currency or amount does not match the booking.")
 
   const paid = type === "checkout.session.async_payment_succeeded" || (type === "checkout.session.completed" && session.payment_status === "paid")
   const failed = type === "checkout.session.async_payment_failed" || type === "checkout.session.expired"
   if (paid) {
-    if (session.payment_status !== "paid" || (session.payment_intent && typeof session.payment_intent !== "string" && session.payment_intent.status === "canceled")) throw new ApiError(400, "PAYMENT_MISMATCH", "Stripe has not confirmed a successful payment.")
-    const now = new Date()
-    await payments().updateOne({ _id: payment._id, status: { $ne: "Paid" } }, { $set: { status: "Paid", updatedAt: now, paidAt: now, ...(typeof session.payment_intent === "string" ? { paymentIntentId: session.payment_intent } : {}) } })
-    const bookingResult = await getDb().collection<Booking>("bookings").updateOne({ _id: payment.bookingId, customerUserId: payment.customerUserId, status: "Completed", totalAmountMinor: payment.bookingAmountBdtMinor, paymentStatus: { $ne: "Paid" } }, { $set: { paymentStatus: "Paid", updatedAt: now } })
-    if (!bookingResult.modifiedCount) {
-      const booking = await getDb().collection<Booking>("bookings").findOne({ _id: payment.bookingId, paymentStatus: "Paid" }, { projection: { _id: 1 } })
-      if (!booking) throw new ApiError(409, "PAYMENT_MISMATCH", "The completed booking could not be settled.")
-    }
+    await settlePaidCheckoutSession(session)
   } else if (failed) {
     const now = new Date()
     await payments().updateOne({ _id: payment._id, status: { $ne: "Paid" } }, { $set: { status: "Failed", updatedAt: now } })
